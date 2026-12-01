@@ -8,6 +8,22 @@ Receives platform webhooks on one public host per environment and forwards them 
 | staging | `https://stg-hooks.riseai.ai` | `https://stg.riseai.ai` |
 | local | your tunnel URL (ngrok / VS Code) | `http://localhost:3000` |
 
+## Requirements
+
+- Node >= 24 and pnpm 10 (`packageManager: pnpm@10.33.0`; `corepack enable` picks it up)
+
+## Scripts
+
+| Command | What |
+| --- | --- |
+| `pnpm dev` | Local server on `PORT` (default 8787), reads `.env` |
+| `pnpm test` | Node test runner (`test/*.test.ts`) |
+| `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm build` | esbuild bundle → `dist/index.js` |
+| `pnpm package` | Build + zip → `dist/lambda.zip` (what deploy uploads) |
+
+`ci.yml` runs typecheck, test and build on every PR.
+
 ## Architecture
 
 ```text
@@ -26,9 +42,11 @@ The AWS resources (Lambda, API Gateway, custom domain, settings secret, deploy r
 
 ## Settings
 
-The Lambda reads `riseai/<env>/webhook-gateway` from Secrets Manager on cold start: `KEY=value` lines with the variables listed under [Environment Variables](#environment-variables). Locally the same keys come from `.env`. After changing the secret, redeploy (or wait for new Lambda instances) to pick it up.
+The Lambda reads the Secrets Manager secret named by its `CONFIG_SECRET_ID` env var (`riseai/<env>/webhook-gateway`) on cold start: `KEY=value` lines with the variables listed under [Environment Variables](#environment-variables). Locally the same keys come from `.env`. After changing the secret, redeploy (or wait for new Lambda instances) to pick it up.
 
 ## Deploy
+
+`deploy.yml` runs the tests, packages `dist/lambda.zip`, runs `aws lambda update-function-code`, then checks `GATEWAY_URL/api/health`.
 
 - **staging:** push to the `staging` branch.
 - **production:** merge `staging` into `main`, then publish a GitHub release (`vX.Y.Z` on `main`).
@@ -70,6 +88,7 @@ The gateway prints `METHOD path -> status` per request; set `REDACT_LOG_BODIES=f
 - `POST /api/webhooks/commerce/wix`
 - `POST /api/webhooks/commerce/woocommerce`
 - `POST /api/webhooks/commerce/:provider` (`shopify | wix | woocommerce`)
+- `POST /api/webhooks/stripe`
 - `POST /api/webhooks/ses` (AWS SNS: SES bounce/complaint/delivery + subscription confirmations)
 
 ## Forwarding Contract
@@ -119,6 +138,8 @@ Copy `.env.example` to `.env` and update values.
 - `TARGET_URLS_SES`
 - `REQUIRE_AT_LEAST_ONE_TARGET`
 - `REDACT_LOG_BODIES`
+- `PORT` (local dev server only, default 8787)
+- `CONFIG_SECRET_ID` (Lambda only; set by Terraform)
 
 Target precedence:
 
@@ -132,3 +153,19 @@ Target precedence:
 - Google Calendar/Square webhook issues: make sure provider headers like `x-goog-*` and `x-square-*` are reaching the gateway unchanged.
 - `All forwarding targets failed`: verify local servers are online and reachable.
 - Outlook validation issues: ensure `validationToken` is returned as plain text for both messaging and outlook calendar routes.
+
+## All RISE AI repos
+
+| Repo | What | Production |
+| --- | --- | --- |
+| [api](https://github.com/RISEAI-AI/api) | NestJS backend: auth, inbox, AI agent, integrations, billing | `riseai.ai/api` |
+| [web](https://github.com/RISEAI-AI/web) | Dashboard + `boot.js` storefront loader | `app.riseai.ai` |
+| [widget](https://github.com/RISEAI-AI/widget) | Customer chat widget (iframe) | `widget.riseai.ai` |
+| [www](https://github.com/RISEAI-AI/www) | Marketing site | `riseai.ai` |
+| [shopify-extension](https://github.com/RISEAI-AI/shopify-extension) | Shopify embedded app + theme embed | `embed.riseai.ai` |
+| [wix-extension](https://github.com/RISEAI-AI/wix-extension) | Wix app | Wix App Market |
+| [wordpress-plugin](https://github.com/RISEAI-AI/wordpress-plugin) | RISEAssist WordPress / WooCommerce plugin | wordpress.org/plugins/riseassist |
+| [riseai-webhook-gateway](https://github.com/muneebr-dev/riseai-webhook-gateway) | Receives provider webhooks, forwards to the API | `hooks.riseai.ai` |
+| [riseai-infra](https://github.com/muneebr-dev/riseai-infra) | Terraform, server setup, nginx, runbook | AWS ap-southeast-2 |
+
+Branch flow: feature branches → `staging` (deploys staging) → `main` → GitHub release `vX.Y.Z` (deploys production). The api repo adds `develop` before `staging`.
