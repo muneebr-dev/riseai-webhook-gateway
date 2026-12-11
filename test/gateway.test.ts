@@ -164,6 +164,12 @@ describe('forwarding', () => {
     assert.equal(result.statusCode, 401);
   });
 
+  it('should answer 401, not 502, when the API rejects a Stripe event', async () => {
+    targetStatus = 401;
+    const result = await handler(event('POST', '/api/webhooks/stripe', { body: Buffer.from('{}') }));
+    assert.equal(result.statusCode, 401);
+  });
+
   it('should answer 503 for Stripe when no target is configured', async () => {
     setEnv({});
     const result = await handler(event('POST', '/api/webhooks/stripe', { body: Buffer.from('{}') }));
