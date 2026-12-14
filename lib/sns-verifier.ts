@@ -97,14 +97,7 @@ export async function verifySnsMessage(
     return null;
   }
 
-  let certificate: string | null = null;
-  try {
-    const response = await fetch(certUrl.toString());
-    if (!response.ok) return null;
-    certificate = await response.text();
-  } catch {
-    return null;
-  }
+  const certificate = await fetchCertificate(certUrl.toString());
   if (!certificate) return null;
 
   const algorithm =
@@ -114,6 +107,29 @@ export async function verifySnsMessage(
   try {
     const valid = verifier.verify(certificate, envelope.Signature, 'base64');
     return valid ? envelope : null;
+  } catch {
+    return null;
+  }
+}
+
+// Signing certificates are cached per warm Lambda and fetched with a
+// timeout: every SES event used to refetch one, with nothing bounding a
+// slow endpoint short of the 15 s Lambda timeout (GW-04).
+const CERT_TTL_MS = 60 * 60 * 1000;
+const CERT_CACHE_MAX = 20;
+const certCache = new Map<string, { pem: string; expiresAt: number }>();
+
+async function fetchCertificate(url: string): Promise<string | null> {
+  const cached = certCache.get(url);
+  if (cached && cached.expiresAt > Date.now()) return cached.pem;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (!response.ok) return null;
+    const pem = await response.text();
+    if (!pem) return null;
+    if (certCache.size >= CERT_CACHE_MAX) certCache.clear();
+    certCache.set(url, { pem, expiresAt: Date.now() + CERT_TTL_MS });
+    return pem;
   } catch {
     return null;
   }
