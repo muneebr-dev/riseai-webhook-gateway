@@ -133,6 +133,12 @@ const forwardStrict = async (
     logError(`webhook.${provider}.no_targets`, { requestId });
     return json(503, { error: 'No targets configured', requestId });
   }
+  // A signature the API rejects stays invalid: a 502 made Stripe retry it
+  // for three days (GW-03).
+  if (allTargetsUnauthorized(result)) {
+    logError(`webhook.${provider}.all_targets_unauthorized`, { requestId });
+    return json(401, { error: 'Webhook rejected by target', requestId });
+  }
   if (result.successCount === 0) {
     logError(`webhook.${provider}.all_targets_failed`, { requestId, results: result.results });
     return json(502, { error: 'All forwarding targets failed', requestId });
